@@ -131,7 +131,7 @@ pub fn delete_by_id(id: &str) -> bool {
 
 // src/components/sessions.rs — append
 
-/// Returns true if any SITE row exists with token == "ON".
+/// Returns true if any SITE row exists with token == "ON".a
 /// Single-teacher deployment: this is the whole liveness check.
 pub fn any_site_on() -> bool {
     let guard = store().read().expect("sessions poisoned");
