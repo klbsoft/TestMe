@@ -1,0 +1,1808 @@
+## file number: 1
+## starting ./components/theme/default.ts ##
+// commonStyles.ts
+export type CommonStyles = {
+  text_font_size: string;
+  text_font_weight: string;
+  button_fontSize: string;
+  button_fontWeight: string;
+  white:string;
+  purple:string;
+  clear_purple:string;
+  faded_purple:string; 
+};
+
+export type Setting = {
+  api_url: string; 
+  base_path:string; 
+  base_imgs:string; 
+  base_icons:string; 
+  base_bank:string; 
+  base_bot:string; 
+  base_audio:string;
+  base_dialogs:string; 
+  initial_count_down:number;
+  analize_picture_timer:number; 
+  answer_picture_timer:number; 
+  think_about_listening:number; 
+};
+const base = "/testme/";
+export const defaultSetting: Setting = {
+  api_url: `/testme-api`,
+  initial_count_down: 60, // 60
+  analize_picture_timer:1, // 20
+  answer_picture_timer: 4,  // 45
+  think_about_listening:5, // 20
+  base_path: base,
+  base_imgs:`${base}imgs/`,
+  base_icons: `${base}imgs/icons/`,
+  base_bank: `${base}imgs/bank/`,
+  base_bot: `${base}imgs/bot/`,
+  base_audio: `${base}audio/`,
+  base_dialogs: `${base}audio/dialogs/`
+};
+
+export const commonStyles: CommonStyles = {
+  text_font_size: "clamp(16px, 2.5vw, 24px)",
+  text_font_weight: "400",
+  button_fontSize: "clamp(16px, 2vw, 24px)", 
+  button_fontWeight: "500",
+  white:"#ffffff",
+  purple: "#aa3bff",
+  clear_purple:"#c084fc",
+  faded_purple:"#c084fc80",
+};
+
+
+
+let _token = "";
+
+export function setToken(token: string) {
+  _token = token;
+}
+
+export function getToken(): string {
+  return _token;
+}
+
+export function clearToken() {
+  _token = "";
+}
+## ending of file ./components/theme/default.ts ##
+
+## file number: 2
+## starting ./constants/config.ts ##
+export const URL_ENDPOINT = "/opti-via-api";
+export const API_SIGNUP = `${URL_ENDPOINT}/signup`;
+export const API_LOGIN = `${URL_ENDPOINT}/login`;
+export const API_APM = `${URL_ENDPOINT}/apm`;
+export const API_UPLOAD = `${URL_ENDPOINT}/upload`;
+export const API_SYNC_USER = `${URL_ENDPOINT}/sync`;
+export const API_SESSION = `${URL_ENDPOINT}/session`;
+## ending of file ./constants/config.ts ##
+
+## file number: 3
+## starting ./pages/describe/media/scripts.ts ##
+
+
+
+// recorder.ts
+let recorder: MediaRecorder | null = null;
+let stream: MediaStream | null = null;
+let chunks: Blob[] = [];
+let resolveStop: ((b: Blob) => void) | null = null;
+
+export async function startRecording(): Promise<void> {
+  if (recorder) return;
+
+  stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  recorder = new MediaRecorder(stream);
+  chunks = [];
+
+  recorder.ondataavailable = (e) => {
+    if (e.data.size > 0) chunks.push(e.data);
+  };
+
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: recorder?.mimeType || "audio/webm" });
+    resolveStop?.(blob);
+    resolveStop = null;
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    recorder = null;
+  };
+
+  recorder.start();
+}
+
+/** Stop and resolve with the finished blob. Call ONLY when you intend to save it. */
+export function finishRecording(): Promise<Blob> {
+  if (!recorder || recorder.state === "inactive") {
+    return Promise.reject(new Error("Not recording"));
+  }
+  const p = new Promise<Blob>((resolve) => { resolveStop = resolve; });
+  recorder.stop();
+  return p;
+}
+
+/** Stop and throw the blob away. Call on unmount / cancel. */
+export function cancelRecording(): void {
+  if (!recorder || recorder.state === "inactive") return;
+  resolveStop = null;             // drop the blob
+  chunks = [];
+  recorder.stop();
+}
+
+export function isRecording(): boolean {
+  return !!recorder && recorder.state === "recording";
+}
+
+
+import { useEffect, useRef } from "react";
+import { defaultSetting } from "../../../components/theme/default";
+
+
+const BEEP_VOLUME = 0.8;
+
+export default function useBeep() {
+    const audioRef = useRef<HTMLAudioElement | null>(null);
+
+    // create the element exactly once, outside effect lifecycle
+    if (audioRef.current === null && typeof window !== "undefined") {
+        const audio = new Audio(`${defaultSetting.base_audio}beep.mp3`);
+        audio.preload = "auto";
+        audio.volume = BEEP_VOLUME;
+        audio.load();
+        audioRef.current = audio;
+    }
+
+    useEffect(() => {
+        const audio = audioRef.current;
+        return () => {
+            // only clean up on real unmount, and don't nuke the buffer in dev
+            if (audio) audio.pause();
+        };
+    }, []);
+
+    const beep = () => {
+        const audio = audioRef.current;
+        if (!audio) return;
+
+        const start = () => {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.volume = BEEP_VOLUME;
+            audio.play().catch(err => console.error("beep failed", err));
+        };
+
+        if (audio.readyState >= 4) start();
+        else {
+            const onCanPlayThrough = () => {
+                audio.removeEventListener("canplaythrough", onCanPlayThrough);
+                start();
+            };
+            audio.addEventListener("canplaythrough", onCanPlayThrough);
+        }
+    };
+
+    return { beep };
+}
+## ending of file ./pages/describe/media/scripts.ts ##
+
+## file number: 4
+## starting ./pages/home/api.ts ##
+import { defaultSetting, getToken, setToken } from "../../components/theme/default";
+
+import type {
+  AssignmentSession,
+  SpeakingAssignment,
+  SpeakingUnit,
+} from "../../session/UserSession";
+ 
+
+type AttemptResponse = {
+  json: string;
+  token: string;
+};
+
+type AttemptContext = {
+  assignmentId: string;
+  contentUrls: Map<string, string>;
+  token: string;
+};
+
+let activeAttempt: AttemptContext | null = null;
+
+export function getActiveAttempt(): AttemptContext | null {
+  return activeAttempt;
+}
+
+async function fetchResourceBlob(
+  resourceUrl: string,
+  token: string
+): Promise<string | null> {
+  try {
+    const res = await fetch(resourceUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get("content-type") ?? "";
+    if (ct.startsWith("text/")) return null;
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+export async function startAttempt(): Promise<AssignmentSession | null> {
+  const token = getToken();
+  if (!token) return null;
+
+  // 1) request attempt
+  let payload: AttemptResponse;
+  try {
+    const res = await fetch(`${defaultSetting.api_url}/assigment/attempt`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    const text = await res.text();
+    if (!text.startsWith("OK:")) {
+      console.warn("startAttempt:", text);
+      return null;
+    }
+    payload = JSON.parse(text.slice(3)) as AttemptResponse;
+  } catch (e) {
+    console.warn("startAttempt network error:", (e as Error).message);
+    return null;
+  }
+
+  // 2) parse assignment
+  let assignment: SpeakingAssignment;
+  try {
+    const parsed = JSON.parse(payload.json) as {
+      assignment?: SpeakingAssignment;
+
+    };
+    if (!parsed.assignment) return null;
+    assignment = parsed.assignment as SpeakingAssignment; 
+    // const units = assignment.units as SpeakingUnit[] ; 
+    assignment = scrambleSpeakingAssignment(assignment); 
+
+  } catch {
+    return null;
+  }
+
+  // 3) hydrate media, record original URLs
+  const contentUrls = new Map<string, string>();
+  const units = assignment.units ?? [];
+  const hydratedUnits: SpeakingUnit[] = await Promise.all(
+    units.map(async (unit) => {
+      let content = unit.content ?? "";
+      let answer: any = unit.answer ?? "";
+
+      if (typeof content === "string" && content.startsWith("http")) {
+        contentUrls.set(unit.id, content);
+        const blob = await fetchResourceBlob(content, payload.token);
+        if (blob) content = blob;
+      }
+
+      if (typeof answer === "string" && answer.startsWith("http")) {
+        const blob = await fetchResourceBlob(answer, payload.token);
+        if (blob) answer = blob;
+      }
+
+      return { ...unit, content, answer };
+    })
+  );
+
+  const hydratedAssignment: SpeakingAssignment = {
+    ...assignment,
+    units: hydratedUnits,
+  };
+
+  // 4) keep attempt context
+  activeAttempt = {
+    assignmentId: assignment.id,
+    contentUrls,
+    token: payload.token,
+  };
+
+  // 5) switch token to attempt token
+  setToken(payload.token);
+
+  return {
+    id: assignment.id,
+    user: "attempt",
+    assignment: hydratedAssignment,
+  };
+}
+
+export async function submitAttempt(
+  session: AssignmentSession
+): Promise<string> {
+  if (!activeAttempt) {
+    return "FAIL:No active attempt — call startAttempt first";
+  }
+
+  if (session.assignment.type !== "speaking") {
+    return "FAIL:Only speaking assignments supported";
+  }
+
+  const assignment = session.assignment;
+  const ctx = activeAttempt;
+
+  // 1) upload answers — handle File, Blob, and "blob:" string uniformly
+  const answerUploads = new Map<string, string>();
+
+  for (const unit of assignment.units) {
+    const rawAnswer: any = (unit as any).answer;
+    const pending: File | undefined = (unit as any).answerFile;
+
+    let file: File | null = null;
+
+    if (pending instanceof File) {
+      file = pending;
+    } else if (typeof rawAnswer === "string" && rawAnswer.startsWith("blob:")) {
+      try {
+        const res = await fetch(rawAnswer);
+        const blob = await res.blob();
+        file = new File([blob], `answer-${unit.id}.webm`, {
+          type: blob.type || "audio/webm",
+        });
+      } catch {
+        return `FAIL:Could not read answer for ${unit.id}`;
+      }
+    } else if (rawAnswer instanceof Blob) {
+      file = new File([rawAnswer], `answer-${unit.id}.webm`, {
+        type: rawAnswer.type || "audio/webm",
+      });
+    }
+
+    if (!file) continue;
+
+    const resp = await uploadAnswerFile(file, ctx.token, ctx.assignmentId);
+    if (!resp.startsWith("OK:")) {
+      return `FAIL:Upload failed for ${unit.id}: ${resp}`;
+    }
+    answerUploads.set(unit.id, resp.slice(3).trim());
+  }
+
+  // 2) build payload
+  const payload = {
+    assignment: {
+      id: ctx.assignmentId,
+      type: assignment.type,
+      grade: null,
+      units: assignment.units.map((u) => {
+        const originalContent = ctx.contentUrls.get(u.id) ?? u.content;
+        const uploadedAnswer = answerUploads.get(u.id) ?? null;
+
+        return {
+          id: u.id,
+          phase: u.phase,
+          content: originalContent,
+          ...(u.helpful_sentence !== undefined
+            ? { helpful_sentence: u.helpful_sentence }
+            : {}),
+          answer: uploadedAnswer,
+          grade: null,
+          thinking_time: u.thinking_time,
+          speaking_time: u.speaking_time,
+        };
+      }),
+    },
+  };
+
+  // 3) POST to complete_attempt
+  try {
+    const res = await fetch(
+      `${defaultSetting.api_url}/assigment/attempt/completed`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          token: ctx.token,
+          json: JSON.stringify(payload),
+        }),
+      }
+    );
+    return await res.text();
+  } catch (e) {
+    return `FAIL:Network error: ${(e as Error).message}`;
+  }
+}
+
+async function uploadAnswerFile(
+  file: File,
+  token: string,
+  bond: string
+): Promise<string> {
+  const fd = new FormData();
+  fd.append("token", token);
+  fd.append("bond", bond);
+  fd.append("file", file, file.name);
+
+  try {
+    const res = await fetch(`${defaultSetting.api_url}/upload`, {
+      method: "POST",
+      body: fd,
+    });
+    return await res.text();
+  } catch (e) {
+    return `FAIL:Network error: ${(e as Error).message}`;
+  }
+}
+
+
+
+
+
+
+
+
+export function revokeAttemptBlobs(session: AssignmentSession | null) {
+  if (!session || session.assignment.type !== "speaking") return;
+  session.assignment.units.forEach((u) => {
+    if (typeof u.content === "string" && u.content.startsWith("blob:")) {
+      URL.revokeObjectURL(u.content);
+    }
+    if (typeof u.answer === "string" && u.answer.startsWith("blob:")) {
+      URL.revokeObjectURL(u.answer);
+    }
+  });
+  activeAttempt = null;
+}
+
+
+
+
+
+
+
+
+
+
+
+
+/**
+ * Draw-without-replacement shuffle.
+ *
+ * Given [a, b, c, d, e], we repeatedly:
+ *   - pick a random index i from the remaining list
+ *   - remove and push that element onto the output
+ * So each output slot is a random element that hasn't been used yet.
+ *
+ * Example for [0,1,2,3,4]:
+ *   remaining=[0,1,2,3,4]  pick 2  → out=[2], remaining=[0,1,3,4]
+ *   remaining=[0,1,3,4]    pick 3  → out=[2,3], remaining=[0,1,4]
+ *   remaining=[0,1,4]      pick 0  → out=[2,3,0], remaining=[1,4]
+ *   remaining=[1,4]        pick 4  → out=[2,3,0,4], remaining=[1]
+ *   remaining=[1]          pick 1  → out=[2,3,0,4,1]
+ */
+export function drawShuffle<T>(input: T[]): T[] {
+  const remaining = [...input];
+  const out: T[] = [];
+  while (remaining.length > 0) {
+    const i = Math.floor(Math.random() * remaining.length);
+    out.push(remaining[i]);
+    remaining.splice(i, 1);
+  }
+  return out;
+}
+
+/**
+ * Scramble the 12-unit speaking assignment with draw-without-replacement,
+ * keeping the dialogs at index 0 and 6 fixed.
+ *
+ *   0      = dialog  (fixed)
+ *   1..5   = block A (5 questions, drawn without replacement)
+ *   6      = dialog  (fixed)
+ *   7..11  = block B (5 questions, drawn without replacement)
+ */
+export function scrambleSpeakingAssignment(
+  assignment: SpeakingAssignment
+): SpeakingAssignment {
+  const units = assignment.units;
+
+  if (units.length !== 12) {
+    console.error(
+      `[scramble] expected 12 units, got ${units.length} — returning unchanged`
+    );
+    return { ...assignment, units: [...units] };
+  }
+
+  const blockA = drawShuffle(units.slice(1, 6));
+  const blockB = drawShuffle(units.slice(7, 12));
+
+  const out: SpeakingUnit[] = [
+    units[0],   // 0: dialog
+    blockA[0],  // 1
+    blockA[1],  // 2
+    blockA[2],  // 3
+    blockA[3],  // 4
+    blockA[4],  // 5
+    units[6],   // 6: dialog
+    blockB[0],  // 7
+    blockB[1],  // 8
+    blockB[2],  // 9
+    blockB[3],  // 10
+    blockB[4],  // 11
+  ];
+
+  console.log(
+    "[scramble] ids before:",
+    units.map((u) => u.id).join(","),
+  );
+  console.log(
+    "[scramble] ids after :",
+    out.map((u) => u.id).join(","),
+  );
+
+  return { ...assignment, units: out };
+}
+## ending of file ./pages/home/api.ts ##
+
+## file number: 5
+## starting ./pages/manager/create/api.ts ##
+import { defaultSetting, getToken } from "../../../components/theme/default";
+import { randomString } from "../../../tools/random";
+import type { AssignmentKind, DraftUnit } from "./types";
+
+export async function uploadFile(file: File,bond:string): Promise<string> {
+  const token = getToken();
+  if (!token) return "FAIL:Not logged in";
+
+  const fd = new FormData();
+  fd.append("token", token);
+  fd.append("bond",bond);
+  fd.append("file", file, file.name);
+
+  try {
+    const res = await fetch(`${defaultSetting.api_url}/upload`, {
+      method: "POST",
+      body: fd,
+    });
+    return await res.text();
+  } catch (e) {
+    return `FAIL:Network error: ${(e as Error).message}`;
+  }
+}
+
+export type SubmitMeta = {
+  label: string;
+  kind: AssignmentKind;
+  maxAttempts: number;
+};
+
+// /**
+//  * Upload all pending files and POST the resulting assignment JSON.
+//  * Returns the server's raw response (`OK:...` or `FAIL:...`).
+//  */
+// export async function submitAssignment(
+//   units: DraftUnit[],
+//   meta: SubmitMeta
+// ): Promise<string> {
+//   const token = getToken();
+//   if (!token) return "FAIL:Not logged in";
+
+//   // 1) upload every pending file
+//   const uploadResults = new Map<string, string>();
+//   const bond = randomString(32);
+//   for (const unit of units) {
+//     if (!unit.contentFile) continue;
+//     const resp = await uploadFile(unit.contentFile,bond);
+//     if (!resp.startsWith("OK:")) {
+//       return `FAIL:Upload failed for ${unit.id}: ${resp}`;
+//     }
+//     uploadResults.set(unit.id, resp.slice(3).trim());
+//   }
+
+//   // 2) build payload with resolved URLs
+//   const payload = {
+//     assignment: {
+//       id: `assigment_${Date.now()}`,
+//       type: meta.kind,
+//       grade: null,
+//       units: units.map((u) => ({
+//         id: u.id,
+//         phase: u.phase,
+//         content: uploadResults.get(u.id) ?? u.content,
+//         ...(u.helpful_sentence !== undefined ? { helpful_sentence: u.helpful_sentence } : {}),
+//         answer: u.answer || null,
+//         grade: null,
+//         thinking_time: u.thinking_time,
+//         speaking_time: u.speaking_time,
+//       })),
+//     }
+//   };
+
+//   // 3) POST stringified payload + meta
+//   try {
+//     const res = await fetch(`${defaultSetting.api_url}/assigment/update`, {
+//       method: "POST",
+//       headers: { "Content-Type": "application/json" },
+//       body: JSON.stringify({
+//         token,
+//         json: JSON.stringify(payload),
+//         max_attempts: meta.maxAttempts,
+//         label: meta.label,
+//         assigment_type: meta.kind,
+//         bond: bond,
+//       }),
+//     });
+//     return await res.text();
+//   } catch (e) {
+//     return `FAIL:Network error: ${(e as Error).message}`;
+//   }
+// }
+
+
+export type AssignmentRecord = {
+  json: string;
+  max_attempts: number;
+  label: string;
+  assigment_type: string;
+  bond: string;
+};
+
+export async function fetchCurrentAssignment(): Promise<AssignmentRecord | null> {
+  const token = getToken();
+  if (!token) return null;
+
+  try {
+    const res = await fetch(`${defaultSetting.api_url}/assigment/teacher/info`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    const text = await res.text();
+    if (!text.startsWith("OK:")) return null;
+    return JSON.parse(text.slice(3)) as AssignmentRecord;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchResourceBlob(resourceUrl: string): Promise<string | null> {
+  const token = getToken();
+  if (!token) return null;
+
+  try {
+    const res = await fetch(resourceUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+
+    if (!res.ok) {
+      console.warn("fetchResourceBlob: HTTP", res.status, "for", resourceUrl);
+      return null;
+    }
+
+    const contentType = res.headers.get("content-type") ?? "";
+    if (contentType.startsWith("text/")) {
+      const text = await res.text();
+      console.warn("fetchResourceBlob: server said", text);
+      return null;
+    }
+
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  } catch (e) {
+    console.warn("fetchResourceBlob: network error", (e as Error).message);
+    return null;
+  }
+}
+
+
+
+
+// ... existing uploadFile, fetchCurrentAssignment, fetchResourceBlob ...
+
+/**
+ * Fetch an existing server resource as a File so it can be re-uploaded
+ * under a new bond. Returns null on any failure.
+ */
+export async function fetchResourceAsFile(resourceUrl: string): Promise<File | null> {
+  const token = getToken();
+  if (!token) return null;
+
+  try {
+    const res = await fetch(resourceUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (!res.ok) return null;
+
+    const contentType = res.headers.get("content-type") ?? "application/octet-stream";
+    if (contentType.startsWith("text/")) return null;
+
+    const blob = await res.blob();
+    const name = resourceUrl.split("/").pop() ?? `file-${Date.now()}`;
+    return new File([blob], name, { type: contentType });
+  } catch {
+    return null;
+  }
+}
+
+export async function submitAssignment(
+  units: DraftUnit[],
+  meta: SubmitMeta
+): Promise<string> {
+  const token = getToken();
+  if (!token) return "FAIL:Not logged in";
+
+  // generate ONE bond for this save
+  const bond = randomString(32);
+
+  const uploadResults = new Map<string, string>();
+  for (const unit of units) {
+    // ── PICK WHAT TO UPLOAD ───────────────────────────────────────
+    let fileToUpload: File | null = null;
+
+    if (unit.contentFile) {
+      // pending file (fresh pick or recording)
+      fileToUpload = unit.contentFile;
+    } else if (unit.content && unit.content.startsWith("http")) {
+      // unchanged unit loaded from server → re-upload under new bond
+      fileToUpload = await fetchResourceAsFile(unit.content);
+      if (!fileToUpload) {
+        return `FAIL:Could not reload existing file for ${unit.id}`;
+      }
+    } else {
+      // no file for this unit at all → skip
+      continue;
+    }
+
+    const resp = await uploadFile(fileToUpload, bond);
+    if (!resp.startsWith("OK:")) {
+      return `FAIL:Upload failed for ${unit.id}: ${resp}`;
+    }
+    uploadResults.set(unit.id, resp.slice(3).trim());
+  }
+
+  // build payload
+  const payload = {
+    assignment: {
+      id: `assigment_${Date.now()}`,
+      type: meta.kind,
+      grade: null,
+      units: units.map((u) => ({
+        id: u.id,
+        phase: u.phase,
+        content: uploadResults.get(u.id) ?? u.content,
+        ...(u.helpful_sentence !== undefined ? { helpful_sentence: u.helpful_sentence } : {}),
+        answer: u.answer || null,
+        grade: null,
+        thinking_time: u.thinking_time,
+        speaking_time: u.speaking_time,
+      })),
+    },
+  };
+
+  try {
+    const res = await fetch(`${defaultSetting.api_url}/assigment/update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token,
+        json: JSON.stringify(payload),
+        max_attempts: meta.maxAttempts,
+        label: meta.label,
+        assigment_type: meta.kind,
+        bond,
+      }),
+    });
+    return await res.text();
+  } catch (e) {
+    return `FAIL:Network error: ${(e as Error).message}`;
+  }
+}
+## ending of file ./pages/manager/create/api.ts ##
+
+## file number: 6
+## starting ./pages/manager/create/styles.ts ##
+import { commonStyles } from "../../../components/theme/default";
+
+export const inputStyle: React.CSSProperties = {
+  width: "100%",
+  padding: "0.5em 0.75em",
+  border: `1px solid ${commonStyles.faded_purple}`,
+  borderRadius: "6px",
+  color: commonStyles.purple,
+  fontSize: "0.95em",
+  fontWeight: 400,
+  boxSizing: "border-box",
+  outline: "none",
+  background: commonStyles.white,
+};
+
+export const labelStyle: React.CSSProperties = {
+  fontSize: "0.8em",
+  fontWeight: 500,
+  color: commonStyles.purple,
+  opacity: 0.75,
+  marginBottom: 4,
+  display: "block",
+};
+
+export const fileStyle: React.CSSProperties = {
+  ...inputStyle,
+  padding: "0.35em 0.5em",
+  cursor: "pointer",
+  color: commonStyles.purple,
+};
+
+export const thumbStyle: React.CSSProperties = {
+  width: 96,
+  height: 96,
+  objectFit: "cover",
+  borderRadius: 6,
+  border: `1px solid ${commonStyles.faded_purple}`,
+  background: commonStyles.white,
+  display: "block",
+};
+
+export const tabStyle = (active: boolean): React.CSSProperties => ({
+  padding: "0.35em 0.85em",
+  border: `1px solid ${commonStyles.faded_purple}`,
+  borderRadius: 6,
+  cursor: "pointer",
+  fontSize: "0.8em",
+  fontWeight: 500,
+  color: active ? commonStyles.white : commonStyles.purple,
+  background: active ? commonStyles.purple : commonStyles.white,
+  transition: "background-color 0.15s ease, color 0.15s ease",
+});
+
+export const btnStyle: React.CSSProperties = {
+  padding: "0.4em 0.9em",
+  border: `1px solid ${commonStyles.purple}`,
+  borderRadius: 6,
+  cursor: "pointer",
+  fontSize: "0.85em",
+  fontWeight: 500,
+  color: commonStyles.purple,
+  background: commonStyles.white,
+};
+## ending of file ./pages/manager/create/styles.ts ##
+
+## file number: 7
+## starting ./pages/manager/create/types.ts ##
+export type Phase = "describe_image" | "repeat_audio";
+
+export interface DraftUnit {
+  id: string;
+  phase: Phase;
+  content: string;
+  contentFile?: File;
+  contentPreview?: string;
+  helpful_sentence?: string;
+  answer: string;
+  grade: null;
+  thinking_time: number;
+  speaking_time: number;
+}
+export type AssignmentKind = "speaking" | "listening" | "writing";
+
+export const makeDialog = (phase: Phase, index: number): DraftUnit => ({
+  id: `dialog_${index+1}`,
+  phase,
+  content: "",
+  helpful_sentence: "",
+  answer: "",
+  grade: null,
+  thinking_time: phase === "describe_image" ? 25 : 5,
+  speaking_time: 45,
+});
+
+export const makeUnit = (phase: Phase, index: number): DraftUnit => ({
+  id: `unit_${index+1}`,
+  phase,
+  content: "",
+  helpful_sentence: phase === "describe_image" ? "" : undefined,
+  answer: "",
+  grade: null,
+  thinking_time: phase === "describe_image" ? 25 : 3,
+  speaking_time: phase === "describe_image" ? 45 : 10,
+});
+
+export const initialState = (): DraftUnit[] => [
+  makeDialog("describe_image", 0),
+  ...[1, 2, 3, 4, 5].map((n) => makeUnit("describe_image", n)),
+  makeDialog("repeat_audio", 1),
+  ...[6, 7, 8, 9, 10].map((n) => makeUnit("repeat_audio", n)),
+];
+## ending of file ./pages/manager/create/types.ts ##
+
+## file number: 8
+## starting ./pages/wall/api.ts ##
+// src/pages/login/api.ts
+
+import { defaultSetting, setToken } from "../../components/theme/default";
+
+const HEARTBEAT_OPEN_TIMEOUT_MS = 10_000;
+const HEARTBEAT_MAX_ATTEMPTS = 10;
+const HEARTBEAT_RETRY_DELAY_MS = 1000;
+
+const log = (...args: unknown[]) => console.log("[heartbeat]", ...args);
+const warn = (...args: unknown[]) => console.warn("[heartbeat]", ...args);
+
+export function startHeartbeat(
+  token: string,
+  onLost: () => void,
+): () => void {
+  const base = defaultSetting.api_url.replace(/^http/, "ws");
+  const url = `${base}/heartbeat?token=${encodeURIComponent(token)}`;
+
+  let stopped = false;
+  let activeSocket: WebSocket | null = null;
+  let activeOpenTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempt = 0;
+
+  const cleanupSocket = () => {
+    if (activeOpenTimer) {
+      clearTimeout(activeOpenTimer);
+      activeOpenTimer = null;
+    }
+    if (activeSocket) {
+      activeSocket.onopen = null;
+      activeSocket.onmessage = null;
+      activeSocket.onerror = null;
+      activeSocket.onclose = null;
+      try { activeSocket.close(); } catch { /* ignore */ }
+      activeSocket = null;
+    }
+  };
+
+  const cleanupRetry = () => {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const attemptConnect = () => {
+    if (stopped) return;
+    attempt += 1;
+    log(`attempt ${attempt}/${HEARTBEAT_MAX_ATTEMPTS} connecting…`);
+
+    const connectedAt = Date.now();
+    let openedAt: number | null = null;
+    let framesReceived = 0;
+
+    const socket = new WebSocket(url);
+    activeSocket = socket;
+
+    // open timeout
+    activeOpenTimer = setTimeout(() => {
+      if (stopped) return;
+      warn(`attempt ${attempt} did not open in ${HEARTBEAT_OPEN_TIMEOUT_MS} ms`);
+      cleanupSocket();
+      scheduleRetry();
+    }, HEARTBEAT_OPEN_TIMEOUT_MS);
+
+    socket.onopen = () => {
+      openedAt = Date.now();
+      if (activeOpenTimer) {
+        clearTimeout(activeOpenTimer);
+        activeOpenTimer = null;
+      }
+      // ✅ Successful open: reset the consecutive-failure counter so that
+      // future drops start counting from zero again.
+      attempt = 0;
+      // log(`attempt connected (${openedAt - connectedAt} ms)`);
+    };
+
+    socket.onmessage = (event) => {
+      framesReceived += 1;
+      const data = typeof event.data === "string" ? event.data : "<binary>";
+      // log(`← frame #${framesReceived} = ${data.slice(0, 80)}`);
+    };
+
+    socket.onerror = () => {
+      // onclose always follows; handled there
+    };
+
+    socket.onclose = (event) => {
+      if (stopped) return;
+      const lifetime = openedAt ? Date.now() - openedAt : 0;
+      // log(
+      //   `✖ closed (code=${event.code}, wasClean=${event.wasClean}, lived=${lifetime} ms)`
+      // );
+      setToken("");
+      window.location.replace("/testme/student");
+      cleanupSocket();
+      scheduleRetry();
+    };
+  };
+
+  const scheduleRetry = () => {
+    if (stopped) return;
+    if (attempt >= HEARTBEAT_MAX_ATTEMPTS) {
+      warn(`giving up after ${attempt} consecutive failed attempt(s)`);
+      onLost();
+      return;
+    }
+    // log(`retrying in ${HEARTBEAT_RETRY_DELAY_MS} ms…`);
+    cleanupRetry();
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (stopped) return;
+      attemptConnect();
+    }, HEARTBEAT_RETRY_DELAY_MS);
+  };
+
+  attemptConnect();
+
+  return () => {
+    stopped = true;
+    cleanupRetry();
+    cleanupSocket();
+  };
+}
+## ending of file ./pages/wall/api.ts ##
+
+## file number: 9
+## starting ./security/encryptor.ts ##
+// crypto.ts
+
+/**
+ * Encrypt a Blob with AES-256-GCM.
+ * Returns a Blob containing: [salt(16) | iv(12) | ciphertext+tag]
+ */
+export async function encryptBlob(blob: Blob, password: string): Promise<Blob> {
+    const enc = new TextEncoder();
+    const data = new Uint8Array(await blob.arrayBuffer());
+
+    // 16-byte random salt
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+
+    // derive a 256-bit AES key from the password using PBKDF2
+    const keyMaterial = await crypto.subtle.importKey(
+        "raw",
+        enc.encode(password),
+        "PBKDF2",
+        false,
+        ["deriveKey"]
+    );
+    const key = await crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+        keyMaterial,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt"]
+    );
+
+    // 12-byte random IV (standard for GCM)
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+
+    // encrypt
+    const ciphertext = new Uint8Array(
+        await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data)
+    );
+
+    // pack: salt | iv | ciphertext
+    const packed = new Uint8Array(salt.length + iv.length + ciphertext.length);
+    packed.set(salt, 0);
+    packed.set(iv, salt.length);
+    packed.set(ciphertext, salt.length + iv.length);
+
+    return new Blob([packed], { type: "application/octet-stream" });
+}
+
+/**
+ * Decrypt a Blob produced by encryptBlob.
+ * Returns the original Blob with the given mime type.
+ */
+export async function decryptBlob(
+    encrypted: Blob,
+    password: string,
+    mimeType = "audio/mpeg"
+): Promise<Blob> {
+    const enc = new TextEncoder();
+    const packed = new Uint8Array(await encrypted.arrayBuffer());
+
+    // unpack: salt(16) | iv(12) | ciphertext
+    const salt = packed.slice(0, 16);
+    const iv = packed.slice(16, 28);
+    const ciphertext = packed.slice(28);
+
+    // re-derive the key with the same params
+    const keyMaterial = await crypto.subtle.importKey(
+        "raw",
+        enc.encode(password),
+        "PBKDF2",
+        false,
+        ["deriveKey"]
+    );
+    const key = await crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations: 100_000, hash: "SHA-256" },
+        keyMaterial,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["decrypt"]
+    );
+
+    // decrypt (GCM verifies the auth tag automatically)
+    const plaintext = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv },
+        key,
+        ciphertext
+    );
+
+    return new Blob([plaintext], { type: mimeType });
+}
+
+
+// export async function hash512(input: string | Uint8Array): Promise<string> {
+//     const enc = new TextEncoder();
+
+//     const data: Uint8Array<ArrayBuffer> =
+//         typeof input === "string"
+//             ? (enc.encode(input) as Uint8Array<ArrayBuffer>)
+//             : (new Uint8Array(input) as Uint8Array<ArrayBuffer>);
+
+//     const digest = await crypto.subtle.digest("SHA-512", data);
+
+//     // 64 bytes → 128 lowercase hex chars, exactly like Rust's hex::encode(...)
+//     return Array.from(new Uint8Array(digest))
+//         .map((b) => b.toString(16).padStart(2, "0"))
+//         .join("");
+// }
+
+export async function hash512(input: string | Uint8Array): Promise<string> {
+    const enc = new TextEncoder();
+    const data: Uint8Array<ArrayBuffer> =
+        typeof input === "string"
+            ? (enc.encode(input) as Uint8Array<ArrayBuffer>)
+            : (new Uint8Array(input) as Uint8Array<ArrayBuffer>);
+
+    const digest = await crypto.subtle.digest("SHA-512", data);
+
+    return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");  // 128 lowercase hex chars — same as hex::encode(...)
+}
+## ending of file ./security/encryptor.ts ##
+
+## file number: 10
+## starting ./session/fetcher.ts ##
+import { defaultSetting } from "../components/theme/default";
+import { AssignmentType, SpeakingPhase, type AssignmentSession } from "./UserSession";
+
+export function fetchAssigmentSession(): AssignmentSession {
+  const imagePath = `${defaultSetting.base_bank}test/`;
+  const audioPath = `${defaultSetting.base_audio}`;
+
+  const dialogA = `${audioPath}full-section-a.mp3`;
+  const dialogB = `${audioPath}full-section-b.mp3`;
+
+  return {
+    id: "session_001",
+    user: "user_123",
+    assignment: {
+      id: "assign_001",
+      type: AssignmentType.speaking,
+      grade: null,
+      units: [
+        {
+          id: "dialog_0",
+          phase: SpeakingPhase.describe_image,
+          content: `${dialogA}`,
+          helpful_sentence: `
+    In this section, you will describe what you see in an image.
+    
+    You will have a few seconds to look at the image before the timer starts. 
+     
+    Once the timer begins, you will have a limited amount of time to record your answer.
+    
+    After each question, you can pause and take a breath. But stay alert, because the entire assignment has a time limit.
+    
+    When you are ready, press the start button to begin.
+              `,
+          answer: null,
+          grade: null,
+          thinking_time:25, //25,
+          speaking_time:45//45,
+        },
+        {
+          id: "unit_1",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}0.png`,
+          helpful_sentence: `Arizona has a beautiful landscapes such
+    as: mountains, deserts, and deep canyons.`,
+          answer: null,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45//45,
+        },
+        {
+          id: "unit_2",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}1.png`,
+          helpful_sentence: `The southern part of our state has an arid
+    climate where it rarely rains.`,
+          answer: null,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45//45,
+        },
+        {
+          id: "unit_3",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}2.png`,
+          helpful_sentence: `Tourists travel from all over the world to look
+    at the amazing scenery in Sedona`,
+          answer: null,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45,//25,
+        },
+        {
+          id: "unit_4",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}3.png`,
+          helpful_sentence: `The Grand Canyon has giant cliffs where the
+    Native Americans used to live!`,
+          answer: null,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45,//25,
+        },
+        {
+          id: "unit_5",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}4.png`,
+          helpful_sentence: `Northern Arizona has lush forest and
+    beautiful saguaro cactus.`,
+          answer: null,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45,//25,
+        },
+        {
+          id: "dialog_1",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${dialogB}`,
+          helpful_sentence: `
+              In this section, you will listen to an audio and repeat what you hear.
+             
+              After you press start, you will hear a sound. Listen carefully, then repeat it as clearly as you can when you see the listening icon.
+              
+              Once you finish, press next to hear the next audio.
+              `,
+          answer: null,
+          grade: null,
+          thinking_time: 5,
+          speaking_time: 45,
+        },
+        {
+          id: "unit_6",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}5.mp3`,
+          answer: null,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_7",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}6.mp3`,
+          answer: null,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_8",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}7.mp3`,
+          answer: null,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_9",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}8.mp3`,
+          answer: null,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_10",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}9.mp3`,
+          answer: null,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+      ],
+    },
+  };
+}
+
+
+
+
+export function fetchResults(): AssignmentSession {
+  const imagePath = `${defaultSetting.base_bank}test/`;
+  const audioPath = `${defaultSetting.base_audio}`;
+
+  const dialogA = `${audioPath}full-section-a.mp3`;
+  const dialogB = `${audioPath}full-section-b.mp3`;
+
+  return {
+    id: "session_001",
+    user: "user_123",
+    assignment: {
+      id: "assign_001",
+      type: AssignmentType.speaking,
+      grade: null,
+      units: [
+        {
+          id: "dialog_0",
+          phase: SpeakingPhase.describe_image,
+          content: `${dialogA}`,
+          helpful_sentence: `
+    In this section, you will describe what you see in an image.
+    
+    You will have a few seconds to look at the image before the timer starts. 
+     
+    Once the timer begins, you will have a limited amount of time to record your answer.
+    
+    After each question, you can pause and take a breath. But stay alert, because the entire assignment has a time limit.
+    
+    When you are ready, press the start button to begin.
+              `,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time:25, //25,
+          speaking_time:45//45,
+        },
+        {
+          id: "unit_1",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}0.png`,
+          helpful_sentence: `Arizona has a beautiful landscapes such
+    as: mountains, deserts, and deep canyons.`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45//45,
+        },
+        {
+          id: "unit_2",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}1.png`,
+          helpful_sentence: `The southern part of our state has an arid
+    climate where it rarely rains.`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45//45,
+        },
+        {
+          id: "unit_3",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}2.png`,
+          helpful_sentence: `Tourists travel from all over the world to look
+    at the amazing scenery in Sedona`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45,//25,
+        },
+        {
+          id: "unit_4",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}3.png`,
+          helpful_sentence: `The Grand Canyon has giant cliffs where the
+    Native Americans used to live!`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45,//25,
+        },
+        {
+          id: "unit_5",
+          phase: SpeakingPhase.describe_image,
+          content: `${imagePath}4.png`,
+          helpful_sentence: `Northern Arizona has lush forest and
+    beautiful saguaro cactus.`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 25,//25,
+          speaking_time: 45,//25,
+        },
+        {
+          id: "dialog_1",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${dialogB}`,
+          helpful_sentence: `
+              In this section, you will listen to an audio and repeat what you hear.
+             
+              After you press start, you will hear a sound. Listen carefully, then repeat it as clearly as you can when you see the listening icon.
+              
+              Once you finish, press next to hear the next audio.
+              `,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 5,
+          speaking_time: 45,
+        },
+        {
+          id: "unit_6",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}5.mp3`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_7",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}6.mp3`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_8",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}7.mp3`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_9",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}8.mp3`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+        {
+          id: "unit_10",
+          phase: SpeakingPhase.repeat_audio,
+          content: `${audioPath}9.mp3`,
+          answer: `${audioPath}test.mp3`,
+          grade: null,
+          thinking_time: 3,
+          speaking_time: 10,
+        },
+      ],
+    },
+  };
+}
+## ending of file ./session/fetcher.ts ##
+
+## file number: 11
+## starting ./session/uploadFile.ts ##
+import { defaultSetting, getToken } from "../components/theme/default";
+
+
+/**
+ * Upload a file to the server.
+ * The token is sent as the FIRST multipart field so the server can
+ * authenticate before it starts streaming the file to disk.
+ *
+ * Returns the server's plain-text response:
+ *   "OK:<stored-name>,<bytes>"  → success
+ *   "FAIL:<reason>"             → failure
+ */
+export async function uploadFile(file: File | Blob, filename?: string): Promise<string> {
+  const token = getToken();
+  if (!token) return "FAIL:Not logged in";
+
+  const fd = new FormData();
+  fd.append("token", token);                              // must come first
+  fd.append("file", file, filename ?? (file as File).name ?? "upload.bin");
+
+  try {
+    const res = await fetch(`${defaultSetting.api_url}/upload`, {
+      method: "POST",
+      body: fd, // do NOT set Content-Type — the browser adds the boundary
+    });
+    return await res.text();
+  } catch (e) {
+    return `FAIL:Network error: ${(e as Error).message}`;
+  }
+}
+## ending of file ./session/uploadFile.ts ##
+
+## file number: 12
+## starting ./session/UserSession.ts ##
+// UserSession.ts
+
+export enum AssignmentType {
+  speaking = "speaking",
+  listening = "listening",
+  writing = "writing",
+}
+
+export enum SpeakingPhase {
+  describe_image = "describe_image",
+  repeat_audio = "repeat_audio",
+}
+
+export interface UserInfo {
+  code: string; 
+  password: string;
+  teacher: string;
+  assignments: Assignment[];
+}
+
+export interface SpeakingUnit {
+  id: string;
+  phase: SpeakingPhase;
+  content: any; // For describe_image: image url | For repeat_audio: audio url
+  helpful_sentence?: string; // Only for describe_image phase
+  answer: any; // Audio blob from student
+  grade: string | null;
+  thinking_time: number; 
+  speaking_time: number; 
+}
+
+
+export interface SpeakingAssignment {
+  id: string;
+  type: AssignmentType.speaking;
+  grade: string | null;
+  units: SpeakingUnit[];
+}
+
+export interface ListeningAssignment {
+  id: string;
+  type: AssignmentType.listening;
+  grade: string | null;
+  // units: ListeningUnit[]
+}
+
+export interface WritingAssignment {
+  id: string;
+  type: AssignmentType.writing;
+  grade: string | null;
+  // units: WritingUnit[]
+}
+
+export type Assignment = SpeakingAssignment | ListeningAssignment | WritingAssignment;
+
+export interface AssignmentSession {
+  id: string;
+  user: string;
+  assignment: Assignment;
+}
+
+ 
+
+export interface AssignmentState {
+  session: AssignmentSession;
+  unitIndex: number;
+  answer_state:number; 
+  timer_current: number;
+  timer_started: number; 
+  timeElapsed: number;
+  maxTimePerAnswer: number;
+  maxSessionTime: number;
+  is_recording: boolean;
+  answer_saved: boolean; 
+  completed: boolean; 
+  label_message: string;
+  audio_file: string;
+  isPlaying: boolean; 
+  isTicking: boolean;
+  isListening: boolean; 
+  message_note: string; 
+}
+
+// 0
+// 
+
+
+export interface UserLogin{
+  code: string; 
+  password: string; 
+}
+## ending of file ./session/UserSession.ts ##
+
+## file number: 13
+## starting ./tools/pdf.ts ##
+import { jsPDF } from "jspdf";
+// import { commonStyles } from "./default";
+
+export type StudentPassword = { code: string; password: string };
+
+/**
+ * Render a printable credentials sheet for a group.
+ * Layout: purple header, table of Code | Password in two centered columns
+ * with a vertical divider, footer on every page.
+ */
+export function generateGroupPasswordsPdf(
+  group: string,
+  rows: StudentPassword[],
+  options?: { teacherName?: string }
+) {
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+
+  // ── palette (from commonStyles) ───────────────────────────────────
+  const PURPLE: [number, number, number] = [170, 59, 255];      // #aa3bff
+  const CLEAR_PURPLE: [number, number, number] = [192, 132, 252]; // #c084fc
+  const FADED_PURPLE: [number, number, number] = [240, 227, 255]; // light tint of #c084fc
+  const WHITE: [number, number, number] = [255, 255, 255];
+  const DARK: [number, number, number] = [40, 20, 60];
+
+  // ── page geometry ─────────────────────────────────────────────────
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginX = 48;
+  const marginTop = 48;
+  const marginBottom = 48;
+
+  // Two-column layout
+  const contentW = pageW - marginX * 2;
+  const centerX = pageW / 2;
+  const colLeftCenterX = marginX + contentW / 4;
+  const colRightCenterX = marginX + (contentW * 3) / 4;
+
+  // ── header band ───────────────────────────────────────────────────
+  doc.setFillColor(...PURPLE);
+  doc.rect(0, 0, pageW, 110, "F");
+
+  doc.setTextColor(...WHITE);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(24);
+  doc.text("TestMe", marginX, 50);
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(11);
+  doc.text("Group Credentials", marginX, 70);
+
+  if (options?.teacherName) {
+    doc.setFontSize(10);
+    doc.text(`Teacher: ${options.teacherName}`, marginX, 86);
+  }
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(62);
+  doc.text(group, pageW - marginX, 72, { align: "right" });
+
+  // ── subtitle / date ───────────────────────────────────────────────
+  let y = 140;
+  doc.setTextColor(...DARK);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  const generated = new Date().toLocaleString();
+  doc.text(`Generated: ${generated}`, marginX, y);
+  doc.text(`Total students: ${rows.length}`, pageW - marginX, y, { align: "right" });
+
+  // ── table header (centered in each column) ────────────────────────
+  y += 22;
+  const rowH = 24;
+
+  doc.setFillColor(...FADED_PURPLE);
+  doc.rect(marginX, y, contentW, rowH, "F");
+
+  doc.setTextColor(...PURPLE);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(11);
+  doc.text("Code", colLeftCenterX, y + 16, { align: "center" });
+  doc.text("Password", colRightCenterX, y + 16, { align: "center" });
+
+  // vertical divider in the header
+  doc.setDrawColor(...CLEAR_PURPLE);
+  doc.setLineWidth(0.75);
+  doc.line(centerX, y, centerX, y + rowH);
+
+  y += rowH;
+
+  // ── rows ──────────────────────────────────────────────────────────
+  for (let i = 0; i < rows.length; i++) {
+    // page break if needed
+    if (y + rowH > pageH - marginBottom - 20) {
+      doc.addPage();
+      y = marginTop;
+    }
+
+    // zebra stripe
+    if (i % 2 === 1) {
+      doc.setFillColor(...FADED_PURPLE);
+      doc.rect(marginX, y, contentW, rowH, "F");
+    }
+
+    // horizontal row separator
+    doc.setDrawColor(...CLEAR_PURPLE);
+    doc.setLineWidth(0.4);
+    doc.line(marginX, y + rowH, pageW - marginX, y + rowH);
+
+    // vertical divider through the row
+    doc.setDrawColor(...CLEAR_PURPLE);
+    doc.setLineWidth(0.4);
+    doc.line(centerX, y, centerX, y + rowH);
+
+    // code (centered in left column)
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(...PURPLE);
+    doc.text(rows[i].code, colLeftCenterX, y + 16, { align: "center" });
+
+    // password (centered in right column, monospace)
+    doc.setFont("courier", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(...DARK);
+    doc.text(rows[i].password, colRightCenterX, y + 16, { align: "center" });
+
+    y += rowH;
+  }
+
+  // ── empty state ───────────────────────────────────────────────────
+  if (rows.length === 0) {
+    doc.setFont("helvetica", "italic");
+    doc.setTextColor(...PURPLE);
+    doc.text("No students in this group.", centerX, y + 16, { align: "center" });
+    y += rowH;
+  }
+
+  // ── footer on each page ───────────────────────────────────────────
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9);
+    doc.setTextColor(...PURPLE);
+    // doc.text(
+    //   "Keep this document secure — it contains plaintext credentials.",
+    //   marginX,
+    //   pageH - 24
+    // );
+    doc.text(
+      `Page ${p} of ${pageCount}`,
+      pageW - marginX,
+      pageH - 24,
+      { align: "right" }
+    );
+  }
+
+  // ── save ──────────────────────────────────────────────────────────
+  doc.save(`TestME Group (${group}) Passwords.pdf`);
+}
+## ending of file ./tools/pdf.ts ##
+
+## file number: 14
+## starting ./tools/random.ts ##
+/**
+ * Generate a random string of `length` characters from `A-Z`, `a-z`, `0-9`.
+ * Uses `crypto.getRandomValues` (Web Crypto API) — cryptographically secure,
+ * available in every browser and in Node 19+.
+ *
+ */
+export function randomString(length: number): string {
+  const CHARSET =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += CHARSET[bytes[i] % CHARSET.length];
+  }
+  return out;
+}
+## ending of file ./tools/random.ts ##
+

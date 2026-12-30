@@ -1,0 +1,76 @@
+src/
+├── main.tsx
+├── App.tsx
+├── app/
+│   ├── router.tsx              # path → page mapping (was inline in App.tsx)
+│   ├── providers.tsx           # composes all context providers
+│   └── ErrorBoundary.tsx
+├── config/
+│   ├── endpoints.ts            # was constants/config.ts
+│   ├── theme.ts                # was components/theme/default.ts
+│   └── runtime.ts              # timers, base paths, feature flags
+├── lib/                        # framework-agnostic utilities (no React)
+│   ├── crypto.ts               # was security/encryptor.ts
+│   ├── random.ts               # was tools/random.ts
+│   ├── pdf.ts                  # was tools/pdf.ts
+│   └── result.ts               # OK:/FAIL: parsing helpers
+├── api/                        # one module per server domain
+│   ├── client.ts               # fetch wrapper, auth header, error normalization
+│   ├── auth.api.ts             # login / signup / sync
+│   ├── assignment.api.ts       # create / update / fetch teacher info
+│   ├── attempt.api.ts          # start / submit attempt, upload answer
+│   ├── upload.api.ts           # generic multipart upload
+│   └── heartbeat.api.ts        # was pages/wall/api.ts
+├── domain/                     # types + pure logic (no React, no fetch)
+│   ├── user.ts                 # UserInfo, UserLogin, tokens
+│   ├── assignment.ts           # Assignment, SpeakingAssignment, units
+│   ├── attempt.ts              # AssignmentSession, AssignmentState
+│   ├── phases.ts               # SpeakingPhase, Phase
+│   └── scramble.ts             # drawShuffle, scrambleSpeakingAssignment
+├── features/
+│   ├── auth/
+│   │   ├── AuthContext.tsx
+│   │   ├── LoginPage.tsx
+│   │   └── RoleChooser.tsx     # was RoleChooser in App.tsx
+│   ├── student/
+│   │   ├── StudentDoor.tsx
+│   │   ├── home/
+│   │   │   ├── Home.tsx
+│   │   │   ├── CountDown.tsx
+│   │   │   └── PermissionsGate.tsx
+│   │   └── describe/
+│   │       ├── Describe.tsx
+│   │       ├── Image.tsx
+│   │       ├── Avatar.tsx
+│   │       ├── Message.tsx
+│   │       ├── ActionBtn.tsx
+│   │       ├── Audio.tsx
+│   │       ├── ProgressBar.tsx
+│   │       ├── Completed.tsx
+│   │       └── CheatDetector.tsx / CheatDetected.tsx
+│   ├── manager/
+│   │   ├── Manager.tsx
+│   │   ├── create/
+│   │   │   ├── CreatePage.tsx
+│   │   │   ├── api.ts
+│   │   │   ├── styles.ts
+│   │   │   └── types.ts
+│   │   └── wall/
+│   │       └── WallPage.tsx
+│   └── cat/
+│       └── Cat.tsx
+├── media/                      # browser media primitives (no React)
+│   ├── recorder.ts             # startRecording / finishRecording / cancel
+│   ├── beep.ts                 # useBeep hook
+│   └── audioPlayer.ts          # playAudio helper
+├── state/
+│   ├── AssignmentStateContext.tsx
+│   ├── useAssignmentState.ts   # selectors: useIsDialog, useCurrentUnit…
+│   └── UserSessionContext.tsx  # (currently commented out)
+├── ui/
+│   ├── Toast.tsx
+│   ├── Spinner.tsx
+│   └── primitives/             # Button, Card, Ring (shared styling)
+└── styles/
+    ├── animation.css
+    └── global.css
